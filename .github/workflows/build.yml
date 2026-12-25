@@ -13,22 +13,30 @@ jobs:
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
 
-      - name: Patch DTS and build script for Egreat A5
+      - name: Patch DTS and build script for Egreat A5 Server
         run: |
-          # 1. 改用原生 amd64 容器做交叉编译（速度快 10 倍，消除 exec format error）
+          # 1. 原生 amd64 交叉编译
           sed -i 's/linux\/arm64/linux\/amd64/g' scripts/himedia/build-kernel-arm32.ts
 
-          # 2. 写入亿格瑞 A5 的真实网卡 MAC
+          # 2. 写入亿格瑞 A5 真实网卡 MAC
           sed -i 's/local-mac-address = \[00 66 de 0e fe b7\];/local-mac-address = [f0 62 0d 0f b5 9c];/' scripts/himedia/kernel/arm32/hi3798cv200-himedia-q10-pro.dts
 
-          # 3. 修复 busybox-static 查找命中文本文件的问题
-          sed -i 's/find \/tmp\/bbx\/root -name busybox -type f/find \/tmp\/bbx\/root -name busybox -type f -executable/g' scripts/himedia/build-kernel-arm32.ts
+          # 3. 关闭服务器不需要的 Q10 Pro 专属影音/显示/GPU 节点，避免启动卡死
+          cat << 'DTS_EOF' >> scripts/himedia/kernel/arm32/hi3798cv200-himedia-q10-pro.dts
 
-          # 4. 补齐 armhf 交叉编译 C 库头文件
+          /* Egreat A5 headless server bring-up overrides */
+          &vpss { status = "disabled"; };
+          &vdec { status = "disabled"; };
+          &gpu { status = "disabled"; };
+          &vdp { status = "disabled"; };
+          DTS_EOF
+
+          # 4. 修复 busybox-static 查找与 armhf C 库依赖
+          sed -i 's/find \/tmp\/bbx\/root -name busybox -type f/find \/tmp\/bbx\/root -name busybox -type f -executable/g' scripts/himedia/build-kernel-arm32.ts
           sed -i 's/gcc-arm-linux-gnueabihf/gcc-arm-linux-gnueabihf libc6-dev-armhf-cross/g' scripts/himedia/build-kernel-arm32.ts
 
-          # 5. 将默认引导 IP 改为局域网 192.168.9.38 / 网关 192.168.9.1
-          perl -pi -e 's/192\.168\.1\.56\b/192.168.9.38/g; s/192\.168\.1\.1\b/192.168.9.1/g' scripts/himedia/*.ts
+          # 5. 改为 192.168.9.38 网段，并先加 maxcpus=1 绕过 TEE 多核差异做首次点亮
+          perl -pi -e 's/192\.168\.1\.56\b/192.168.9.38/g; s/192\.168\.1\.1\b/192.168.9.1/g; s/mem=1993M/mem=1993M maxcpus=1/g' scripts/himedia/*.ts
 
           # 6. 预创建工作目录
           mkdir -p "$GITHUB_WORKSPACE/work/kernel-build-arm32/in"
@@ -52,6 +60,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: egreat-a5-linux-6.18
+          name: egreat-a5-linux-6.18-server
           path: ${{ github.workspace }}/dist/
           retention-days: 14
